@@ -1,0 +1,118 @@
+name: daily-update
+
+# 毎日07:00 JST (22:00 UTC) に価格収集→生成→検証→FTPデプロイ→IndexNow通知→DBコミット。
+# 他の観測所（04:30〜06:45開始）と開始時刻をずらしてある（Galaxy06:45の次）。
+# 収集が失敗しても生成・デプロイは前回データで続ける。
+# スペック収集（collect_specs.py）は日次では回さない。新機種追加時に手動実行する
+# （実行時に model_specs を全消去して再構築するため、失敗時の欠落を避ける）。
+on:
+  schedule:
+    - cron: "0 22 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: daily-update
+  cancel-in-progress: false
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Restore DB from SQL dump
+        run: python3 scripts/db_io.py restore
+
+      - name: Collect prices (master + furima + buyback)
+        id: collect
+        continue-on-error: true
+        run: |
+          set +e
+          {
+            python3 scripts/collect.py all
+            echo "== collect.py -> exit $?"
+            python3 scripts/collect_buy.py
+            echo "== collect_buy.py -> exit $?"
+          } 2>&1 | tee collect.log
+          codes=$(grep -oE '== collect(_buy)?\.py -> exit [0-9]+' collect.log | grep -oE '[0-9]+$' | sort -u | tr '\n' ' ')
+          if [ "$codes" = "0 " ]; then
+            echo "collect_status=OK" >> "$GITHUB_OUTPUT"
+            echo "### 収集OK" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "collect_status=FAILED(codes=$codes)" >> "$GITHUB_OUTPUT"
+            echo "### 収集失敗 (codes=$codes) — 前回データで生成を続行" >> "$GITHUB_STEP_SUMMARY"
+          fi
+          tail -n 20 collect.log >> "$GITHUB_STEP_SUMMARY"
+          exit 0
+
+      - name: Generate site
+        env:
+          ADSENSE_CODE: ${{ secrets.ADSENSE_CODE }}
+          ADSENSE_SLOT_HTML: ${{ secrets.ADSENSE_SLOT_HTML }}
+        run: node scripts/generate_site.mjs
+
+      - name: Verify generated site
+        run: node scripts/verify_site.mjs
+
+      - name: Deploy via FTP (diff sync)
+        env:
+          FTP_HOST: ${{ secrets.FTP_HOST }}
+          FTP_USER: ${{ secrets.FTP_USER }}
+          FTP_PASSWORD: ${{ secrets.FTP_PASSWORD }}
+        run: python3 scripts/deploy_ftp.py
+
+      - name: Notify IndexNow
+        continue-on-error: true
+        run: |
+          python3 - << 'PYEOF'
+          import json, urllib.request
+          key = "76c5462cc0aa98c651c1b4c5838c818a"
+          body = {
+              "host": "xperia.kurousagi-investor.com",
+              "key": key,
+              "keyLocation": f"https://xperia.kurousagi-investor.com/{key}.txt",
+              "urlList": [
+                  "https://xperia.kurousagi-investor.com/",
+                  "https://xperia.kurousagi-investor.com/ranking/",
+                  "https://xperia.kurousagi-investor.com/xperia/",
+              ],
+          }
+          req = urllib.request.Request(
+              "https://api.indexnow.org/indexnow",
+              data=json.dumps(body).encode(),
+              headers={"Content-Type": "application/json; charset=utf-8"})
+          try:
+              with urllib.request.urlopen(req, timeout=30) as r:
+                  print("IndexNow:", r.status)
+          except Exception as e:
+              print("IndexNow failed (ignored):", e)
+          PYEOF
+
+      - name: Dump DB and commit changes
+        if: always()
+        env:
+          COLLECT_STATUS: ${{ steps.collect.outputs.collect_status }}
+        run: |
+          python3 scripts/db_io.py dump
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add data/kansoku.sql data/deploy-manifest.json
+          if git diff --cached --quiet; then
+            echo "no changes to commit"
+          else
+            git commit -m "daily update $(TZ=Asia/Tokyo date +%F) collect=${COLLECT_STATUS:-unknown}"
+            git pull --rebase origin main
+            git push
+          fi
