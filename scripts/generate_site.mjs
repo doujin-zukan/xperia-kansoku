@@ -43,7 +43,10 @@ function adSlotDiv(pos) {
 }
 function bodyWithMidAd(body) {
   if (!ADSENSE_SLOT_HTML) return body;
-  const idx = [...body.matchAll(/<h2[\s>]/g)].map((m) => m.index);
+  const scriptRanges = [...body.matchAll(/<script[\s>][\s\S]*?<\/script>/g)]
+    .map((m) => [m.index, m.index + m[0].length]);
+  const idx = [...body.matchAll(/<h2[\s>]/g)].map((m) => m.index)
+    .filter((i) => !scriptRanges.some(([a, b]) => i >= a && i < b));
   if (idx.length < 2) return body;
   const target = body.length * 0.45;
   let pick = idx[1];

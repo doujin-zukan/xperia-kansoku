@@ -26,7 +26,7 @@ const count = (re) => htmlFiles.filter((f) =>
 const n = htmlFiles.length;
 
 check("生成ページ数", n > 0, `${n}ページ`);
-check("手動広告スロット（div.ad-slot）全ページ", count(/class="ad-slot"/) === n);
+check("手動広告スロット（div.ad-slot）全ページ", count(/class="ad-slot[ "]/) === n);
 check("スロットID 9533069498 全ページ", count(/data-ad-slot="9533069498"/) === n);
 check("発行者 ca-pub-9549524315892885 全ページ",
   count(/ca-pub-9549524315892885/) === n);
@@ -53,8 +53,10 @@ if (keyFiles.length === 1) {
   check("IndexNowキー内容一致", body === keyFiles[0].replace(".txt", ""));
 }
 const sitemap = fs.readFileSync(path.join(DIST, "sitemap.xml"), "utf8");
-check("sitemap URL数=ページ数",
-  (sitemap.match(/<url>/g) || []).length === n);
+// 404.html は sitemap に載せないため、ページ数-1 と一致するのが正常。
+const sitemapN = (sitemap.match(/<url>/g) || []).length;
+check("sitemap URL数=ページ数-1（404除く）", sitemapN === n - 1,
+  `${sitemapN}/${n}`);
 // インラインJSの構文チェック（検索・ポートフォリオ・比較）
 for (const rel of ["search/index.html", "mylist/index.html", "compare/index.html"]) {
   const html = fs.readFileSync(path.join(DIST, rel), "utf8");
