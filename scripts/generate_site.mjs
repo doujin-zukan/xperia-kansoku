@@ -57,6 +57,15 @@ function bodyWithMidAd(body) {
 }
 
 
+
+// ---------- 販売出典（2026-12-11 社長指示で追加） ----------
+const SALE_SOURCES = [
+  { key: "furima", name: "Yahoo!フリマ", url: "https://paypayfleamarket.yahoo.co.jp/" },
+  { key: "nicosuma", name: "にこスマ", url: "https://www.nicosuma.com/" },
+  { key: "rakuma", name: "楽天ラクマ", url: "https://fril.jp/" },
+  { key: "yahooauc", name: "ヤフオク（即決）", url: "https://auctions.yahoo.co.jp/" },
+];
+
 // ---------- 買取業者 ----------
 // prices.source は {key}=新品/未開封/未使用の上限、{key}_used=中古の上限。
 // source名はフェーズ1 collect_buy.py と整合させる想定（モトローラ/Pixelと同名）。
@@ -88,6 +97,10 @@ const priceRows = tableRows(
 "SELECT * FROM prices ORDER BY code, source, date");
 const furimaRows = tableRows(
 "SELECT * FROM furima_stats ORDER BY code, date");
+let saleRows = [];
+try {
+  saleRows = db.prepare("SELECT * FROM sale_stats ORDER BY code, source, date").all();
+} catch (e) { saleRows = []; }
 const runs = tableRows("SELECT * FROM runs ORDER BY date");
 // DBに表示名マップ未登録のsourceがあっても落ちない・価格を落とさない。
 // 未知sourceは業者として動的追加し、表示名はsource名そのまま使う
@@ -314,7 +327,7 @@ for (const c of cards) {
     modelKey: modelKey(c.name),
     storage: storageOf(c),
     hist: new Map(),
-    furima: null, furimaHist: [],
+    furima: null, furimaHist: [], sale: {},
   });
 }
 for (const p of priceRows) {
@@ -332,6 +345,11 @@ for (const f of furimaRows) {
   if (f.count > 0 && f.min != null) j.furima = f;
 }
 
+for (const r of saleRows) {
+  const j = jans.get(r.code);
+  if (!j) continue;
+  if (r.count > 0 && r.min != null) j.sale[r.source] = r;
+}
 // 業者×状態の最新行（鮮度は呼び出し側で判定）
 function shopHist(jan, shopKey, cond) {
   return jan.hist.get(cond === "used" ? shopKey + "_used" : shopKey) || [];
@@ -430,6 +448,48 @@ function groupFurima(janList) {
     min: mins.length ? Math.min(...mins) : null,
     date: withF.reduce((a, j) => (j.furima.date > a ? j.furima.date : a), ""),
   };
+}
+
+
+// グループの販売価格（出典別。最安・中央値・件数・記録日・出典リンク）
+function groupSale(janList) {
+  const rows = [];
+  for (const src of SALE_SOURCES) {
+    const vals = [];
+    for (const j of janList) {
+      const r = src.key === "furima" ? j.furima : (j.sale || {})[src.key];
+      if (r && r.count > 0 && r.min != null) vals.push(r);
+    }
+    if (!vals.length) continue;
+    const med = median(vals.map((v) => v.median));
+    const mins = vals.map((v) => v.min)
+      .filter((v) => v != null && (med == null || v >= med * 0.35));
+    rows.push({
+      key: src.key, name: src.name,
+      url: (vals.find((v) => v.url) || {}).url || src.url,
+      min: mins.length ? Math.min(...mins) : null,
+      median: med,
+      count: Math.max(...vals.map((v) => v.count)),
+      date: vals.reduce((a, v) => (v.date > a ? v.date : a), ""),
+    });
+  }
+  return rows.sort((a, b) => (a.min ?? Infinity) - (b.min ?? Infinity));
+}
+function saleBest(janList) {
+  const rows = groupSale(janList).filter((r) => r.min != null);
+  return rows.length ? rows[0] : null;
+}
+function saleTableHtml(janList) {
+  const rows = groupSale(janList);
+  if (!rows.length) return "";
+  const trs = rows.map((r) => `<tr><td>${esc(r.name)}</td>`
+    + `<td class="num"><b>${r.min != null ? yen(r.min) : ""}</b></td>`
+    + `<td class="num">${r.median != null ? yen(r.median) : ""}</td>`
+    + `<td class="num">${r.count}件</td><td>${esc(r.date)}</td>`
+    + `<td><a href="${esc(r.url)}" rel="nofollow noopener" target="_blank">出典で見る</a></td></tr>`).join("");
+  return `<h3>販売価格（出典別）</h3>
+<table><tr><th>出典</th><th class="num">最安</th><th class="num">中央値</th><th class="num">件数</th><th>記録日</th><th></th></tr>${trs}</table>
+<p class="small">販売価格は各出典の出品・在庫価格の集計です。状態・付属品で変わります。在庫が無い出典は直近の記録を記録日付きで表示します。</p>`;
 }
 
 // ---------- 機種・容量グループ ----------
@@ -898,10 +958,9 @@ function pfButton(code, name, sell, buy, url) {
       // 内訳と中古買取は機種ページ側で出すため、トップカードには載せない。
       // フリマ最安が無い機種は中央値を「販売価格（フリマ中央値）」として同じ
       // 行位置に出し、ペアの形を崩さない。フリマ自体が無い機種は販売行なし。
-      const sell = m.furima
-        ? (m.furima.min != null
-          ? `<div class="price-row"><span>販売価格（フリマ最安）</span><b>${yen(m.furima.min)}</b></div>`
-          : `<div class="price-row"><span>販売価格（フリマ中央値）</span><b>${yen(m.furima.median)}</b></div>`)
+      const sb = saleBest(m.jans);
+      const sell = sb
+        ? `<div class="price-row"><span>販売価格（${esc(sb.name)}最安）</span><b>${yen(sb.min)}</b></div>`
         : "";
       const buy = m.now.new
         ? `<div class="price-row"><span>買取価格（最高）</span><b>${yen(m.now.new.price)}</b></div>`
@@ -1061,6 +1120,7 @@ ${heroes}
 <div class="note">掲載価格は各業者が公表している上限買取価格です。実際の査定額は、本体の状態や付属品の有無で下がります。</div>
 <h2>販売価格と買取価格</h2>
 ${furimaHtml(m.furima, m.now.new)}
+${saleTableHtml(m.jans)}
 ${spreadHtml(m.furima, m.now.new)}
 <h2>業者別ランキング</h2>
 ${m.groups.map((g) => rankingTable(g.jans, "new",
@@ -1109,6 +1169,7 @@ ${specTable(m)}
 ${heroes}
 <h2>販売価格と買取価格</h2>
 ${furimaHtml(g.furima, g.now.new)}
+${saleTableHtml(g.jans)}
 ${spreadHtml(g.furima, g.now.new)}
 <h2>業者別ランキング</h2>
 ${rankingTable(g.jans, "new", "新品・未開封・未使用")}
@@ -1145,6 +1206,7 @@ ${usedRows ? `<table><tr><th>業者</th><th class="num">買取価格（上限）
 <h2>販売価格と買取価格</h2>
 ${furimaHtml(j.furima ? groupFurima([j]) : null,
   janShopPrices(j, "new", latestDataDate).filter((r) => r.fresh)[0] || null) || ""}
+${saleTableHtml([j])}
 <p class="small">商品名（出典）：${esc(c.name)}</p>
 <p><a href="/xperia/${m.slug}/">${esc(m.name)} の機種ページへ</a> ／ <a href="/compare/?a=${m.slug}">${esc(m.name)} を2台比較に入れる</a></p>`;
     page(`xperia/${m.slug}/${c.code}/index.html`,

@@ -961,6 +961,13 @@ def main():
         collect_master(conn, today)
     if which in ("all", "furima"):
         collect_furima(conn, today)
+    if which in ("all", "sale"):
+        # 販売出典追加（にこスマ／ラクマ／ヤフオク）。失敗しても本体は続行
+        try:
+            import collect_sale
+            collect_sale.collect_sale(conn, today)
+        except Exception as e:
+            print("sale: FAILED %s" % e, flush=True)
     n = conn.execute("SELECT COUNT(*) FROM cards").fetchone()[0]
     p = conn.execute(
         "SELECT COUNT(DISTINCT code) FROM prices").fetchone()[0]
