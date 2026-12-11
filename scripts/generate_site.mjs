@@ -34,6 +34,26 @@ const ADSENSE_CODE = adsenseEnv("ADSENSE_CODE", DEFAULT_ADSENSE_CODE);
 const ADSENSE_SLOT_HTML =
   adsenseEnv("ADSENSE_SLOT_HTML", DEFAULT_ADSENSE_SLOT_HTML);
 
+// 広告枠3枠化（2026-12-11 社長指示）: main冒頭に加え、コンテンツ中盤と
+// ページ下部にも同じユニットを置く。追従型は使わない（ページ内固定枠のみ）。
+function adSlotDiv(pos) {
+  if (!ADSENSE_SLOT_HTML) return "";
+  const html = ADSENSE_SLOT_HTML.replace(/<!--[^>]*-->/, `<!-- observatory-${pos} -->`);
+  return `<div class="ad-slot ad-slot-${pos}">${html}</div>\n`;
+}
+function bodyWithMidAd(body) {
+  if (!ADSENSE_SLOT_HTML) return body;
+  const idx = [...body.matchAll(/<h2[\s>]/g)].map((m) => m.index);
+  if (idx.length < 2) return body;
+  const target = body.length * 0.45;
+  let pick = idx[1];
+  for (const i of idx.slice(1)) {
+    if (Math.abs(i - target) < Math.abs(pick - target)) pick = i;
+  }
+  return body.slice(0, pick) + adSlotDiv("mid") + body.slice(pick);
+}
+
+
 // ---------- 買取業者 ----------
 // prices.source は {key}=新品/未開封/未使用の上限、{key}_used=中古の上限。
 // source名はフェーズ1 collect_buy.py と整合させる想定（モトローラ/Pixelと同名）。
@@ -765,8 +785,8 @@ ${ADSENSE_CODE ? ADSENSE_CODE + "\n" : ""}</head>
 <nav class="main" id="main-nav">${nav.main}</nav>
 </div></header>
 <main>
-${ADSENSE_SLOT_HTML ? `<div class="ad-slot">${ADSENSE_SLOT_HTML}</div>\n` : ""}${body}
-</main>
+${adSlotDiv("top")}${bodyWithMidAd(body)}
+${adSlotDiv("bottom")}</main>
 <footer><div class="inner">
 </div></footer>
 <nav class="bottom-nav">${nav.bottom}</nav>
