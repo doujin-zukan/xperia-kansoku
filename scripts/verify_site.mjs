@@ -82,7 +82,7 @@ check("姉妹サイトにPixel 全ページ",
 check("姉妹サイトにデジモン 全ページ",
   count(/digimon\.kurousagi-investor\.com/) === n);
 const SISTER_DOMAINS = ["rabuka", "horoka", "aikatsu", "aipri", "shadoba",
-  "mtg", "motorola", "gundam", "pixel", "galaxy", "digimon", "xperia"];
+  "motorola", "gundam", "pixel", "galaxy", "digimon", "xperia"];
 for (const d of SISTER_DOMAINS) {
   check(`姉妹サイト ${d} 全ページ`,
     count(new RegExp(d + "\\.kurousagi-investor\\.com")) === n);

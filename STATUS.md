@@ -81,3 +81,7 @@
   トップの販売価格は全出典の最安＋出典名。sale_statsテーブル新設。
 - 取得不可：イオシス403、じゃんぱら停止中、ゲオ403、メルカリ静的取得不可、
   ハードオフはrobotsで検索禁止、ブックオフはスマホ本体取扱なし。
+
+## 2026-12-12 daily-update失敗の修正
+- 失敗原因：姉妹サイト一覧からMTGを削除（231c729）した際、verify_site.mjs の SISTER_DOMAINS に "mtg" が残り、検証FAILでデプロイ前に停止していた。収集はOKでDBコミット（f99b0bc）は成功、本番は前日版のまま表示されていた。
+- 修正：verify_site.mjs の SISTER_DOMAINS から "mtg" を除去。ローカル生成449ページ＋verify ALL PASS確認後push。
