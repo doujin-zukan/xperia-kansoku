@@ -62,3 +62,6 @@
   daily-update初回実行、本番で広告タグ＋配信＋ads.txt 200確認、
   Search Consoleサイトマップ送信・登録リクエスト、
   既存観測所の姉妹サイトへXperia追加、日報対象へ追加。
+- 2026-12-11 リポジトリ投入: doujin-zukan/xperia-kansoku へ daily.yml を除く21件（1,865,468バイト）を push_files 一括投入、commit d3c927d1322fbf7bce17cee39ceb1c2da35432f3。リポジトリ一覧で21件・サイズ一致を確認。git直接はSSH接続不可・gh未認証のためコネクタ経路。daily.yml はブラウザ作成待ち（親手配）。
+
+- 2026-12-11：存在しないURLが404でなく500になる欠陥の横展開修正。404.html生成が無かったため生成を追加し、生成器に `writePage(".htaccess", "ErrorDocument 404 /404.html\n")` をads.txt出力直後へ追加（node --check OK）。本番反映はdaily-update実行後。
