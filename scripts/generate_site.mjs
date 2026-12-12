@@ -11,6 +11,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath} from "node:url";
 import { createHash} from "node:crypto";
+import { CPU_SPECS } from "./cpu_specs.mjs";
 
 const BASE = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const DIST = path.join(BASE, "site-build", "dist");
@@ -534,7 +535,8 @@ for (const m of models.values()) {
     extractFromName(j.card.name).ramGb).filter((v) => v != null))];
   m.specView = {
     display: m.spec.display || (ex.displayInch ? `${ex.displayInch}インチ` : ""),
-    chip: m.spec.chip || ex.chip,
+    chip: (CPU_SPECS[m.slug]?.chip) || m.spec.chip || ex.chip,
+    cpu: CPU_SPECS[m.slug] || null,
     ram: ramSet.length ? ramSet.map((v) => `${v}GB`).join(" / ") : "",
     storage: [...new Set(m.jans.map((j) => j.storage).filter(Boolean))]
       .sort((a, b) => storageSortKey(a) - storageSortKey(b)).join(" / "),
@@ -1043,6 +1045,8 @@ function specTable(m) {
   add("発売時価格", sv.launchPrice ? `${yen(sv.launchPrice)}（メーカー公式ストア等）` : "");
   add("画面", sv.display);
   add("チップ", sv.chip);
+  add("CPU性能（Geekbench 6）", sv.cpu?.gbMulti ? `シングル ${sv.cpu.gbSingle.toLocaleString("ja-JP")} / マルチ ${sv.cpu.gbMulti.toLocaleString("ja-JP")}（SoC平均・NanoReview）` : "");
+  add("モデム", sv.cpu?.modem ? sv.cpu.modem + (sv.cpu.downGbps ? `（理論最大下り ${sv.cpu.downGbps}Gbps）` : "") : "");
   add("メモリ（RAM）", sv.ram);
   add("ストレージ", sv.storage);
   add("カメラ", sv.camera);
@@ -1341,7 +1345,15 @@ ${rankRows(furimaCheap.slice(0, 15).map((m) =>
 ${up.length ? `<h3>値上がり</h3><table><tr><th class="num">順位</th><th>機種</th><th class="num">最高値の変化</th><th class="num">変動額</th></tr>${mv(up)}</table>` : ""}
 ${down.length ? `<h3>値下がり</h3><table><tr><th class="num">順位</th><th>機種</th><th class="num">最高値の変化</th><th class="num">変動額</th></tr>${mv(down)}</table>` : ""}`);
   }
+  const byCpu = modelList.filter((m) => m.specView.cpu?.gbMulti)
+    .sort((a, b) => b.specView.cpu.gbMulti - a.specView.cpu.gbMulti);
   sections.push(`<h2>性能ランキング</h2>
+<h3>CPU性能（Geekbench 6 マルチコア順）</h3>
+<table><tr><th class="num">順位</th><th>機種</th><th>搭載SoC（CPU）</th><th class="num">Geekbench 6<br>シングル / マルチ</th><th>モデム</th><th class="num">理論最大下り</th><th class="num">買取最高値</th></tr>
+${rankRows(byCpu.map((m) =>
+  `<td>${modelLink(m)}</td><td>${esc(m.specView.chip)}</td><td class="num">${m.specView.cpu.gbSingle.toLocaleString("ja-JP")} / <b>${m.specView.cpu.gbMulti.toLocaleString("ja-JP")}</b></td><td>${esc(m.specView.cpu.modem || "")}</td><td class="num">${m.specView.cpu.downGbps ? m.specView.cpu.downGbps + "Gbps" : ""}</td><td class="num">${buyCell(m)}</td>`))}
+</table>
+<p class="small">CPU性能は搭載SoCのGeekbench 6平均スコア（出典：<a href="https://nanoreview.net/en/soc-list/rating" rel="nofollow noopener" target="_blank">NanoReview Smartphone Processors Ranking</a>、2026-12-12取得）で並べています。同じSoCでも機種・冷却・ファームウェアで実測は前後します。モデムの理論最大下り速度はSoCベンダーの公表値で、対応バンド・実速度はキャリアモデルと回線条件で変わります（バンド一覧は公式仕様をご確認ください）。スコア出典の無い機種はこの表に入れていません（収録 ${byCpu.length}機種）。</p>
 <h3>バッテリー容量</h3>
 <table><tr><th class="num">順位</th><th>機種</th><th class="num">バッテリー容量</th><th class="num">買取最高値</th></tr>
 ${rankRows(byBattery.slice(0, 20).map((m) =>
@@ -1381,6 +1393,10 @@ for (const m of modelList) {
     launchPrice: m.specView.launchPrice,
     display: m.specView.display,
     chip: m.specView.chip,
+    gbSingle: m.specView.cpu?.gbSingle ?? null,
+    gbMulti: m.specView.cpu?.gbMulti ?? null,
+    modem: m.specView.cpu?.modem || "",
+    downGbps: m.specView.cpu?.downGbps ?? null,
     ram: m.specView.ram,
     storage: m.specView.storage,
     camera: m.specView.camera,
@@ -1441,6 +1457,10 @@ function render(){
   html += rowNum("発売時価格", a.launchPrice, b.launchPrice, yen, false);
   html += row("画面", a.display, b.display);
   html += row("チップ", a.chip, b.chip);
+  html += rowNum("CPU性能 Geekbench 6 シングル（SoC平均）", a.gbSingle, b.gbSingle, function(v){ return v.toLocaleString("ja-JP"); }, true);
+  html += rowNum("CPU性能 Geekbench 6 マルチ（SoC平均）", a.gbMulti, b.gbMulti, function(v){ return v.toLocaleString("ja-JP"); }, true);
+  html += row("モデム", a.modem, b.modem);
+  html += rowNum("モデム理論最大下り", a.downGbps, b.downGbps, function(v){ return v + "Gbps"; }, true);
   html += row("メモリ（RAM）", a.ram, b.ram);
   html += row("ストレージ", a.storage, b.storage);
   html += row("カメラ", a.camera, b.camera);
