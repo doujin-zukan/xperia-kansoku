@@ -995,7 +995,7 @@ ${modelList.filter((m) => m.now.new)
   .sort((a, b) => b.now.new.price - a.now.new.price).slice(0, 10)
   .map((m, i) => `<tr><td class="num">${i + 1}</td><td><a href="/xperia/${m.slug}/">${esc(m.name)}</a></td><td class="num"><b>${yen(m.now.new.price)}</b></td><td class="num">${m.furima && m.furima.min != null ? yen(m.furima.min) : ""}</td></tr>`).join("")}
 </table>
-<p><a href="/ranking/">ランキングをもっと見る（逆転・フリマ最安・バッテリー容量など）→</a></p>
+<p><a href="/ranking/">ランキングをもっと見る（逆転・性能・バッテリー容量など）→</a></p>
 <h2>このサイトについて</h2>
 <p>掲載価格は各業者が公表している「上限」買取価格で、実際の査定額は状態により下がります。最高値の定義や集計方法は<a href="/about/">このサイトについて</a>にまとめています。2台の機種を比べたいときは<a href="/compare/">2台比較</a>をご覧ください。</p>`,
     { active: "home" });
@@ -1282,20 +1282,6 @@ function rankRows(items) {
     .filter((m) => m.now.new && m.furima && m.now.new.price > m.furima.median)
     .map((m) => ({ m, diff: m.now.new.price - m.furima.median }))
     .sort((a, b) => b.diff - a.diff);
-  const furimaCheap = modelList
-    .filter((m) => m.furima && m.furima.min != null)
-    .sort((a, b) => a.furima.min - b.furima.min);
-  const movers = [];
-  for (const m of modelList) {
-    const series = groupDailySeries(m.jans, "new").filter((x) => x.max);
-    if (series.length >= 2) {
-      const last = series[series.length - 1], prev = series[series.length - 2];
-      const d = last.max.price - prev.max.price;
-      if (d !== 0) movers.push({ m, d, from: prev.max.price, to: last.max.price });
-    }
-  }
-  const up = movers.filter((x) => x.d > 0).sort((a, b) => b.d - a.d);
-  const down = movers.filter((x) => x.d < 0).sort((a, b) => a.d - b.d);
   const byBattery = modelList.filter((m) => m.specView.battery)
     .sort((a, b) => b.specView.battery - a.specView.battery);
   const grams = (m) => {
@@ -1331,20 +1317,6 @@ ${rankRows(inversion.slice(0, 15).map(({ m, diff }) =>
   `<td>${modelLink(m)}</td><td class="num"><b>${yen(m.now.new.price)}</b></td><td class="num">${yen(m.furima.median)}</td><td class="num">${yen(diff)}</td>`))}
 </table>`);
   }
-  if (furimaCheap.length) {
-    sections.push(`<h2>フリマ最安ランキング（今買うなら安い機種）</h2>
-<table><tr><th class="num">順位</th><th>機種</th><th class="num">フリマ最安</th><th class="num">フリマ中央値</th><th class="num">買取最高値</th></tr>
-${rankRows(furimaCheap.slice(0, 15).map((m) =>
-  `<td>${modelLink(m)}</td><td class="num"><b>${yen(m.furima.min)}</b></td><td class="num">${yen(m.furima.median)}</td><td class="num">${buyCell(m)}</td>`))}
-</table>`);
-  }
-  if (up.length || down.length) {
-    const mv = (list) => rankRows(list.slice(0, 10).map(({ m, d, from, to }) =>
-      `<td>${modelLink(m)}</td><td class="num">${yen(from)} → ${yen(to)}</td><td class="num">${d > 0 ? "+" : ""}${d.toLocaleString("ja-JP")}円</td>`));
-    sections.push(`<h2>値動きランキング（買取最高値・前日比）</h2>
-${up.length ? `<h3>値上がり</h3><table><tr><th class="num">順位</th><th>機種</th><th class="num">最高値の変化</th><th class="num">変動額</th></tr>${mv(up)}</table>` : ""}
-${down.length ? `<h3>値下がり</h3><table><tr><th class="num">順位</th><th>機種</th><th class="num">最高値の変化</th><th class="num">変動額</th></tr>${mv(down)}</table>` : ""}`);
-  }
   const byCpu = modelList.filter((m) => m.specView.cpu?.gbMulti)
     .sort((a, b) => b.specView.cpu.gbMulti - a.specView.cpu.gbMulti);
   sections.push(`<h2>性能ランキング</h2>
@@ -1375,7 +1347,7 @@ ${rankRows(byDisplay.slice(0, 20).map((m) =>
 </table>`);
   }
   page("ranking/index.html", "/ranking/", "ランキング",
-    "Xperia端末の買取最高値・逆転・フリマ最安・バッテリー容量などのランキング。",
+    "Xperia端末の買取最高値・逆転・性能・バッテリー容量などのランキング。",
     `${crumbs([[null, "TOP"], [null, "ランキング"]])}
 <h1>Xperia ランキング</h1>
 <p class="updated">最新の記録日：${latestDataDate}。価格は毎日記録しています。</p>
