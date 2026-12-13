@@ -946,13 +946,57 @@ function pfButton(code, name, sell, buy, url) {
   return `<button type="button" class="pf-btn" data-code="${esc(code)}" data-name="${esc(name)}" data-sell="${sell ?? ""}" data-buy="${buy ?? ""}" data-url="${esc(url)}">ポートフォリオに追加</button>`;
 }
 
+
+// ---------- 機種画像の自前配信 (2026-12-13) ----------
+// assets/model-img/<JAN>.webp (collect.py selfhost_all が Actions で
+// 取得・commit) があれば優先し、無ければ検証済み外部URLへ倒す。
+// 検証: URLファイル名 stem が自分のJAN、または stem のJANの機種
+// (modelKey) が自分の機種と一致する場合のみ。別機種・同定不能な
+// 画像は載せない (実測で別機種画像の混入があったため)。
+const MODEL_IMG_SRC = path.join(BASE, "assets", "model-img");
+const MODEL_IMG_FILES = new Set();
+try {
+  for (const fn of fs.readdirSync(MODEL_IMG_SRC)) {
+    if (fn.endsWith(".webp")) MODEL_IMG_FILES.add(fn.slice(0, -5));
+    else if (fn.endsWith(".webp.b64")) MODEL_IMG_FILES.add(fn.slice(0, -9));
+  }
+} catch (e) { /* 未取得の間は外部URLフォールバックのみ */ }
+const CARD_BY_CODE = new Map(cards.map((c) => [c.code, c]));
+function validatedExternalImg(card) {
+  const url = card?.image_url;
+  if (!url || !String(url).startsWith("http")) return null;
+  const fn = String(url).split("?")[0].replace(/\/+$/, "").split("/").pop() || "";
+  const stem = fn.includes(".") ? fn.slice(0, fn.lastIndexOf(".")) : fn;
+  if (stem === card.code || stem.startsWith(card.code + "_")) return url;
+  const src = CARD_BY_CODE.get(stem);
+  if (src && modelKey(src.name) === modelKey(card.name)) return url;
+  return null;
+}
+function imgSrcFor(card) {
+  if (!card) return null;
+  if (MODEL_IMG_FILES.has(String(card.code)))
+    return `/assets/model-img/${card.code}.webp`;
+  return validatedExternalImg(card);
+}
+function modelImgSrc(model) {
+  // 自前画像を持つJANを優先し、次に検証済み外部URLのJANを使う
+  for (const j of model.jans)
+    if (MODEL_IMG_FILES.has(String(j.card.code)))
+      return `/assets/model-img/${j.card.code}.webp`;
+  for (const j of model.jans) {
+    const u = validatedExternalImg(j.card);
+    if (u) return u;
+  }
+  return null;
+}
+
 // ---------- トップページ ----------
 {
   const sections = SERIES_ORDER.map((sk) => {
     const ms = modelList.filter((m) => m.series === sk);
     if (!ms.length) return "";
     const cardsHtml = ms.map((m) => {
-      const img = (m.jans.find((j) => j.card.image_url) || m.jans[0]).card.image_url;
+      const img = modelImgSrc(m);
       // ラブカ式に「販売価格」と「買取価格」の2行ペアへ統一（2026-12-10 社長指示）。
       // 買取価格は機種全体の最高値（新品・未開封・未使用）。容量グループ別の
       // 内訳と中古買取は機種ページ側で出すため、トップカードには載せない。
@@ -971,7 +1015,7 @@ function pfButton(code, name, sell, buy, url) {
         ? `<div class="small">フリマ価格は直近の在庫あり記録（${esc(m.furima.date)}）</div>`
         : "";
       return `<div class="card model-card">
-${img ? `<img src="${esc(img)}" alt="${esc(m.name)}" loading="lazy" width="64" height="64">` : ""}
+${img ? `<img src="${esc(img)}" alt="${esc(m.name)} 画像" loading="lazy" width="64" height="64">` : ""}
 <div class="model-main">
 <div class="model-name"><a href="/xperia/${m.slug}/">${esc(m.name)}</a></div>
 ${sell}${buy}${sellDate}
@@ -1199,7 +1243,7 @@ ${janRows(g.jans, m)}
     const body = `${crumbs([["/", "TOP"], ["/xperia/", "機種一覧"], [`/xperia/${m.slug}/`, m.name], [`/xperia/${m.slug}/${storageSlug(j.storage)}/`, j.storage || "標準"], [null, label]])}
 <h1>${esc(m.name)} ${esc(label)}</h1>
 <p>${c.part ? `<span class="chip">${esc(c.part)}</span>` : ""}${j.storage ? `<span class="chip">${esc(j.storage)}</span>` : ""}${color ? `<span class="chip">${esc(color)}</span>` : ""}<span class="chip">JAN ${esc(c.code)}</span>${RELEASE[c.code] ? `<span class="chip">発売日 ${esc(RELEASE[c.code].replaceAll("-", "/"))}</span>` : ""}</p>
-${(() => { const src = c.image_url || (m.jans.find((x) => x.card.image_url) || {}).card?.image_url; return src ? `<p><img src="${esc(src)}" alt="${esc(m.name)}" width="120" height="120" style="object-fit:contain" loading="lazy"></p>` : ""; })()}
+${(() => { const src = imgSrcFor(c) || modelImgSrc(m); return src ? `<p><img src="${esc(src)}" alt="${esc(m.name)} ${esc(label)} 画像" width="120" height="120" style="object-fit:contain" loading="lazy"></p>` : ""; })()}
 <p>${pfButton(c.code, `${m.name} ${label}`, j.furima?.min ?? null, janShopPrices(j, "new", latestDataDate).filter((r) => r.fresh)[0]?.price ?? null, `/xperia/${m.slug}/${c.code}/`)}</p>
 <h2>買取価格（新品・未開封・未使用）</h2>
 ${newRows ? `<table><tr><th>業者</th><th class="num">買取価格（上限）</th><th>取得日</th></tr>${newRows}</table>` : ""}
@@ -1663,6 +1707,21 @@ if (fs.existsSync(ICON_SRC)) {
     if (fn.endsWith(".b64")) {
       fs.writeFileSync(path.join(DIST, fn.slice(0, -4)),
         Buffer.from(fs.readFileSync(path.join(ICON_SRC, fn), "utf8")
+          .replace(/\s+/g, ""), "base64"));
+    }
+  }
+}
+
+// 自前機種画像を dist/assets/model-img/ へ複写 (.webp / .webp.b64 両対応)
+if (fs.existsSync(MODEL_IMG_SRC)) {
+  const dst = path.join(DIST, "assets", "model-img");
+  fs.mkdirSync(dst, { recursive: true });
+  for (const fn of fs.readdirSync(MODEL_IMG_SRC)) {
+    if (fn.endsWith(".webp")) {
+      fs.copyFileSync(path.join(MODEL_IMG_SRC, fn), path.join(dst, fn));
+    } else if (fn.endsWith(".webp.b64")) {
+      fs.writeFileSync(path.join(dst, fn.slice(0, -4)),
+        Buffer.from(fs.readFileSync(path.join(MODEL_IMG_SRC, fn), "utf8")
           .replace(/\s+/g, ""), "base64"));
     }
   }

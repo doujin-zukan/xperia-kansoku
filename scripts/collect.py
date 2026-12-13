@@ -950,6 +950,206 @@ def collect_furima(conn, today):
              len(failed_queries), excl), flush=True)
 
 
+# ---------- 機種画像の自前配信 (selfhost_all, 2026-12-13) ----------
+# カード系観測所の方式に準拠。複合キー同定: 保存名は JAN(code) で、
+# JAN は機種名+型番(card_code)+キャリア+色/容量を一意に指す。
+# 型番単独では扱わない。取得元 image_url はラクウル商品ブロックで
+# 商品名と紐付けて保存されたものだけを使うが、実測で別機種の画像
+# URL が混入していた (例 Xperia 1 VIII に 1 VII の画像) ため検証する:
+#  - URL のファイル名 stem が自分の JAN (または JAN_枝番) なら一致。
+#  - stem が別 JAN の場合は、その JAN の商品名から model_key() で
+#    機種を同定し、自分の機種と一致する場合のみ採用 (キャリア違い等)。
+#  - stem が DB に無い / 別機種の場合は載せず未取得に倒す。
+#  - 同一画像が兄弟機種 (Pixel Pro/XL等) で共用されるのは出典の
+#    正規仕様のため除外しない (件数のみ記録)。同定は上記stem検証。
+# WebP quality=88・解像度維持 (巨大原画のみ長辺1200px上限)。
+# 保存は assets/model-img/<JAN>.webp。DB の image_url は取得元として
+# 残し、生成器が自前画像を優先・無ければ検証済み外部URLへ倒す。
+# Actions では保存画像をその場で commit/push する (ワークフローの
+# git add 対象外でも翌日消えないため。失敗しても収集は止めない)。
+
+_MODEL_IMG_DIR = os.path.join(BASE, "assets", "model-img")
+_GENERIC_MARKERS = ("coming-soon", "coming_soon", "noimage", "no-image",
+                    "no_image", "placeholder")
+
+
+def _ensure_pillow():
+    try:
+        from PIL import Image  # noqa: F401
+        return True
+    except ImportError:
+        pass
+    import subprocess
+    try:
+        subprocess.run([sys.executable, "-m", "pip", "install", "--quiet",
+                        "pillow"], timeout=300, check=True)
+        from PIL import Image  # noqa: F401
+        return True
+    except Exception as e:
+        print("selfhost_all: Pillow unavailable (%s), skipped" % e,
+              file=sys.stderr)
+        return False
+
+
+def _image_stem(url):
+    fn = str(url or "").split("?")[0].rstrip("/").rsplit("/", 1)[-1]
+    return fn.rsplit(".", 1)[0] if "." in fn else fn
+
+
+def _validated_image_url(code, name, url, by_code):
+    """取得元と機種が一致すると確認できた URL だけ返す。"""
+    if not url or not str(url).startswith("http"):
+        return None
+    if any(m in str(url).lower() for m in _GENERIC_MARKERS):
+        return None
+    stem = _image_stem(url)
+    if stem == code or stem.startswith(str(code) + "_"):
+        return url
+    src = by_code.get(stem)
+    if src and model_key(src[1]) == model_key(name):
+        return url
+    return None
+
+
+def _fetch_encode(task):
+    code, name, url = task
+    import hashlib
+    import io
+    try:
+        req = urllib.request.Request(
+            urllib.parse.quote(url, safe=":/?&=%#"),
+            headers={"User-Agent": UA})
+        with urllib.request.urlopen(req, timeout=45) as resp:
+            data = resp.read()
+    except Exception as e:
+        return task, "unresolved", {"last": getattr(e, "code", None)
+                                     or str(e)[:60]}
+    try:
+        from PIL import Image
+        im = Image.open(io.BytesIO(data))
+        im.load()
+    except Exception:
+        return task, "unresolved", {"last": "not-image"}
+    w, h = im.size
+    if w < 100 or h < 100 or not (0.4 <= w / h <= 2.5):
+        return task, "unresolved", {"last": "bad-size %dx%d" % (w, h)}
+    digest = hashlib.sha256(data).hexdigest()
+    if im.format == "WEBP" and len(data) <= 130000:
+        return task, "ok", {"data": data, "w": w, "h": h, "sha": digest}
+    rgb = im.convert("RGB")
+    if max(rgb.size) > 1200:
+        r = 1200 / max(rgb.size)
+        rgb = rgb.resize((int(rgb.width * r), int(rgb.height * r)),
+                         Image.LANCZOS)
+    buf = io.BytesIO()
+    rgb.save(buf, "WEBP", quality=88, method=4)
+    return task, "ok", {"data": buf.getvalue(), "w": w, "h": h,
+                         "sha": digest}
+
+
+def _git_commit_assets():
+    if os.environ.get("GITHUB_ACTIONS") != "true":
+        return
+    if os.environ.get("SELFHOST_NO_GIT_COMMIT"):
+        return
+    import subprocess
+
+    def run(*a):
+        return subprocess.run(a, cwd=BASE, capture_output=True,
+                              text=True, timeout=1800)
+    try:
+        run("git", "config", "user.name", "github-actions[bot]")
+        run("git", "config", "user.email",
+            "41898282+github-actions[bot]@users.noreply.github.com")
+        run("git", "add", "assets/model-img")
+        if run("git", "diff", "--cached", "--quiet").returncode == 0:
+            return
+        r = run("git", "commit", "-m", "selfhost model images (auto)")
+        if r.returncode != 0:
+            print("selfhost_all: git commit failed: %s"
+                  % (r.stdout + r.stderr)[-500:], file=sys.stderr)
+            return
+        run("git", "pull", "--rebase", "origin", "main")
+        r = run("git", "push", "origin", "HEAD:main")
+        print("selfhost_all: git push assets rc=%d" % r.returncode,
+              flush=True)
+        if r.returncode != 0:
+            print((r.stdout + r.stderr)[-500:], file=sys.stderr)
+    except Exception as e:
+        print("selfhost_all: git commit/push failed (%s)" % e,
+              file=sys.stderr)
+
+
+def selfhost_all(conn, today):
+    if not _ensure_pillow():
+        return 0
+    rows = list(conn.execute(
+        "SELECT code, name, image_url FROM cards ORDER BY code"))
+    by_code = {r[0]: r for r in rows}
+    tasks, kept, rejected = [], 0, []
+    for code, name, url in rows:
+        fn = os.path.join(_MODEL_IMG_DIR, str(code) + ".webp")
+        if os.path.exists(fn) or os.path.exists(fn + ".b64"):
+            kept += 1
+            continue
+        vurl = _validated_image_url(code, name, url, by_code)
+        if not vurl:
+            if url:
+                rejected.append((code, name, url))
+            continue
+        tasks.append((code, name, vurl))
+    print("selfhost_all: targets=%d kept=%d rejected=%d"
+          % (len(tasks), kept, len(rejected)), flush=True)
+    for code, name, url in rejected[:50]:
+        print("selfhost_all: rejected(mismatch/unknown) %s %s %s"
+              % (code, name, url), file=sys.stderr)
+    os.makedirs(_MODEL_IMG_DIR, exist_ok=True)
+    results, unresolved = [], []
+    from concurrent.futures import ThreadPoolExecutor, as_completed
+    workers = int(os.environ.get("SELFHOST_WORKERS") or 6)
+    with ThreadPoolExecutor(max_workers=workers) as ex:
+        futs = [ex.submit(_fetch_encode, t) for t in tasks]
+        for fut in as_completed(futs):
+            task, status, payload = fut.result()
+            if status != "ok":
+                unresolved.append((task[0], task[1], payload.get("last")))
+            else:
+                results.append((task, payload))
+    # 同一バイト列が複数機種に跨る件数 (兄弟機種の共用は正規のため
+    # 除外はしない。同定の根拠は stem 検証)
+    hash_models = {}
+    for (code, name, _url), payload in results:
+        hash_models.setdefault(payload["sha"], set()).add(model_key(name))
+    dup_hash = sum(1 for (code, name, _url), payload in results
+                   if len(hash_models[payload["sha"]]) > 1)
+    saved = 0
+    for (code, name, _url), payload in results:
+        path = os.path.join(_MODEL_IMG_DIR, str(code) + ".webp")
+        with open(path, "wb") as f:
+            f.write(payload["data"])
+        saved += 1
+    for code, name, why in unresolved[:50]:
+        print("selfhost_all: unresolved %s %s (%s)" % (code, name, why),
+              file=sys.stderr)
+    note = ("saved=%d kept=%d unresolved=%d dup_hash=%d rejected=%d"
+            % (saved, kept, len(unresolved), dup_hash, len(rejected)))
+    try:
+        conn.execute(
+            """INSERT INTO runs (date, source, fetched, stored, note)
+               VALUES (?, 'selfhost_all', ?, ?, ?)
+               ON CONFLICT(date, source) DO UPDATE SET
+                 fetched = excluded.fetched,
+                 stored = excluded.stored, note = excluded.note""",
+            (today, len(tasks), saved, note))
+        conn.commit()
+    except Exception:
+        pass
+    print("selfhost_all: " + note, flush=True)
+    if saved:
+        _git_commit_assets()
+    return saved
+
+
 def main():
     import sqlite3
     today = time.strftime("%Y-%m-%d")
@@ -968,6 +1168,11 @@ def main():
             collect_sale.collect_sale(conn, today)
         except Exception as e:
             print("sale: FAILED %s" % e, flush=True)
+    if which in ("all", "selfhost"):
+        try:
+            selfhost_all(conn, today)
+        except Exception as e:
+            print("selfhost_all: FAILED %s" % e, flush=True)
     n = conn.execute("SELECT COUNT(*) FROM cards").fetchone()[0]
     p = conn.execute(
         "SELECT COUNT(DISTINCT code) FROM prices").fetchone()[0]
