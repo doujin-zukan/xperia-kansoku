@@ -75,14 +75,12 @@ try {
 // Xperia追加チェック
 check("姉妹サイトにXperia（サイドバー内）全ページ",
   count(/xperia\.kurousagi-investor\.com/) === n);
-check("姉妹サイトにGalaxy 全ページ",
-  count(/galaxy\.kurousagi-investor\.com/) === n);
 check("姉妹サイトにPixel 全ページ",
   count(/pixel\.kurousagi-investor\.com/) === n);
 check("姉妹サイトにデジモン 全ページ",
   count(/digimon\.kurousagi-investor\.com/) === n);
 const SISTER_DOMAINS = ["rabuka", "horoka", "aikatsu", "aipri", "shadoba",
-  "motorola", "gundam", "pixel", "galaxy", "digimon", "xperia"];
+  "motorola", "gundam", "pixel", "digimon", "xperia"];
 for (const d of SISTER_DOMAINS) {
   check(`姉妹サイト ${d} 全ページ`,
     count(new RegExp(d + "\\.kurousagi-investor\\.com")) === n);
