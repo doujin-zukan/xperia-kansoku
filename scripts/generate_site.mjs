@@ -1373,6 +1373,7 @@ for (const m of modelList) {
     camera: m.specView.camera,
     battery: m.specView.battery,
     weight: m.specView.weight,
+    weightG: parseFloat(String(m.specView.weight || "").replace(/[^0-9.]/g, "")) || null,
     ip: m.specView.ip,
     felica: m.specView.felica,
     fiveG: m.specView.fiveG,
@@ -1407,10 +1408,11 @@ var selA = document.getElementById("sel-a");
 var selB = document.getElementById("sel-b");
 function yen(n){ return n == null ? "—" : "¥" + n.toLocaleString("ja-JP"); }
 function row(label, a, b){
-  // a/b は表示文字列。数値の優劣を付ける項目は rowNum を使う
+  if ((a == null || a === "") && (b == null || b === "")) return "";
   return "<tr><th>" + label + "</th><td>" + (a == null || a === "" ? "—" : a) + "</td><td>" + (b == null || b === "" ? "—" : b) + "</td></tr>";
 }
 function rowNum(label, av, bv, fmt, higherWins){
+  if (av == null && bv == null) return "";
   var ca = "", cb = "";
   if (av != null && bv != null && av !== bv) {
     var aWin = higherWins ? av > bv : av < bv;
@@ -1419,27 +1421,35 @@ function rowNum(label, av, bv, fmt, higherWins){
   var as = av == null ? "—" : fmt(av), bs = bv == null ? "—" : fmt(bv);
   return "<tr><th>" + label + "</th><td class='" + ca + "'>" + as + "</td><td class='" + cb + "'>" + bs + "</td></tr>";
 }
+function maxGb(s){ var m = String(s || "").match(/[0-9.]+/g); if (!m) return null; var v = Math.max.apply(null, m.map(Number)); return v >= 1000 ? v / 1000 : v; }
+function rowMaxGb(label, a, b){
+  if (!a && !b) return "";
+  var av = maxGb(a), bv = maxGb(b), ca = "", cb = "";
+  if (av != null && bv != null && av !== bv) { if (av > bv) ca = "spec-win"; else cb = "spec-win"; }
+  return "<tr><th>" + label + "</th><td class='" + ca + "'>" + (a || "—") + "</td><td class='" + cb + "'>" + (b || "—") + "</td></tr>";
+}
 function render(){
   var a = DATA[selA.value], b = DATA[selB.value];
   if (!a || !b) return;
-  var html = "<h2>" + a.name + " vs " + b.name + "</h2><table>";
+  var html = "<h2>スペックの比較</h2><p class='small'>" + a.name + " vs " + b.name + "（優れている側を強調表示。空欄は未確認）</p><table>";
   html += "<tr><th></th><th><a href='/xperia/" + selA.value + "/'>" + a.name + "</a></th><th><a href='/xperia/" + selB.value + "/'>" + b.name + "</a></th></tr>";
-  html += row("発売日", a.release, b.release);
-  html += rowNum("発売時価格", a.launchPrice, b.launchPrice, yen, false);
-  html += row("画面", a.display, b.display);
-  html += row("チップ", a.chip, b.chip);
+  html += rowNum("重さ", a.weightG, b.weightG, function(v){ return "約" + v + "g"; }, false);
+  html += rowNum("バッテリー容量", a.battery, b.battery, function(v){ return v.toLocaleString("ja-JP") + "mAh"; }, true);
+  html += rowNum("バッテリー容量／重さ", (a.battery && a.weightG) ? Math.round(a.battery / a.weightG * 10) / 10 : null, (b.battery && b.weightG) ? Math.round(b.battery / b.weightG * 10) / 10 : null, function(v){ return v + "mAh/g"; }, true);
+  html += row("CPU（SoC）", a.chip, b.chip);
   html += rowNum("CPU性能 Geekbench 6 シングル（SoC平均）", a.gbSingle, b.gbSingle, function(v){ return v.toLocaleString("ja-JP"); }, true);
   html += rowNum("CPU性能 Geekbench 6 マルチ（SoC平均）", a.gbMulti, b.gbMulti, function(v){ return v.toLocaleString("ja-JP"); }, true);
-  html += row("モデム", a.modem, b.modem);
-  html += rowNum("モデム理論最大下り", a.downGbps, b.downGbps, function(v){ return v + "Gbps"; }, true);
-  html += row("メモリ（RAM）", a.ram, b.ram);
-  html += row("ストレージ", a.storage, b.storage);
+  html += row("画面", a.display, b.display);
+  html += rowMaxGb("メモリ（RAM）", a.ram, b.ram);
+  html += rowMaxGb("ストレージ", a.storage, b.storage);
   html += row("カメラ", a.camera, b.camera);
-  html += rowNum("バッテリー", a.battery, b.battery, function(v){ return v.toLocaleString("ja-JP") + "mAh"; }, true);
-  html += row("重さ", a.weight, b.weight);
   html += row("防水・防塵", a.ip, b.ip);
   html += row("おサイフケータイ", a.felica == null ? null : (a.felica ? "対応" : "非対応"), b.felica == null ? null : (b.felica ? "対応" : "非対応"));
   html += row("5G", a.fiveG == null ? null : (a.fiveG ? "対応" : "非対応"), b.fiveG == null ? null : (b.fiveG ? "対応" : "非対応"));
+  html += row("モデム", a.modem, b.modem);
+  html += rowNum("モデム理論最大下り", a.downGbps, b.downGbps, function(v){ return v + "Gbps"; }, true);
+  html += row("発売日", a.release, b.release);
+  html += rowNum("発売時価格", a.launchPrice, b.launchPrice, yen, false);
   html += "</table><h2>価格の比較</h2><table>";
   html += "<tr><th></th><th>" + a.name + "</th><th>" + b.name + "</th></tr>";
   html += rowNum("買取最高値（新品・未使用）", a.buyNew, b.buyNew, yen, true);
