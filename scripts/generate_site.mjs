@@ -185,19 +185,19 @@ return s.length % 2? s[m]: Math.round((s[m - 1] + s[m]) / 2);
 //   "xperia 10 iii lite" / "xperia ace iii" / "xperia 8 lite" /
 //   "xperia xz2 compact" / "xperia pro-i" / "xperia pro"
 const ROMAN_BY_MARK = { 1: "i", 2: "ii", 3: "iii", 4: "iv", 5: "v",
-  6: "vi", 7: "vii", 8: "viii", 9: "ix", 10: "x" };
+  6: "vi", 7: "vii", 8: "viii", 9: "ix", 10: "x", 11: "xi", 12: "xii" };
 function modelKey(name) {
 let t = " " + String(name || "").toLowerCase()
 .replace(/　/g, " ").replace(/i_count/g, "iii")
 .replace(/\s+/g, " ") + " ";
-const ROMAN = "(viii|vii|vi|iv|iii|ii|ix|v|i)";
+const ROMAN = "(xii|xi|ix|x|viii|vii|vi|iv|iii|ii|v|i)";
 const rules = [
 // PRO-I / PRO（"Xperia 1 Pro" は下の1系Proとして先に分離する）
 [/xperia\s*1\s*pro\b/, () => "xperia 1 pro"],
 [/xperia\s*pro[\s-]*i\b/, () => "xperia pro-i"],
 [/xperia\s*pro\b/, () => "xperia pro"],
 // Ace
-[/xperia\s*ace\s*(iii|ii|i)\b/, (m) => `xperia ace ${m[1]}`],
+[/xperia\s*ace\s*(xii|xi|ix|x|viii|vii|vi|iv|v|iii|ii|i)\b/, (m) => `xperia ace ${m[1]}`],
 [/xperia\s*ace(?=[\s（()）]|$)/, () => "xperia ace"],
 // XZ系
 [/xperia\s*xz\s*(\d)\s*(compact|premium)\b/,
@@ -247,7 +247,7 @@ return key.replace(/^xperia /, "").replace(/\s+/g, "-");
 function modelDisplay(key) {
 if (MODEL_SPECS[key]?.name) return MODEL_SPECS[key].name;
 const ROMAN = new Set(["i", "ii", "iii", "iv", "v", "vi", "vii", "viii",
-  "ix", "x"]);
+  "ix", "x", "xi", "xii"]);
 return key.split(" ").map((w) => {
   if (w === "xperia") return "Xperia";
   if (ROMAN.has(w)) return w.toUpperCase();
@@ -1546,9 +1546,15 @@ selA.addEventListener("change", render);
 selB.addEventListener("change", render);
 render();
 </script>`;
+  const bySlug = Object.fromEntries(modelList.map((m) => [m.slug, m]));
+  const pairs = [["1-viii","1-vii"],["10-vii","10-vi"],["1-vii","1-vi"],["10-vi","10-v"],["5-v","5-iv"],["ace-iii","ace-ii"],["1-viii","10-vii"],["1-vi","5-v"]]
+    .filter(([a,b]) => bySlug[a] && bySlug[b]);
+  const popular = `<h2>人気の2台比較</h2><p>重さ・バッテリー容量・CPU性能・画面・カメラ・防水と、買取最高値・フリマ相場を並べて比べられます。</p><ul>` +
+    pairs.map(([a,b]) => `<li><a href="/compare/?a=${a}&amp;b=${b}">${esc(bySlug[a].name)} と ${esc(bySlug[b].name)} のスペック・価格比較</a>（<a href="/xperia/${a}/">${esc(bySlug[a].name)}の買取価格</a>／<a href="/xperia/${b}/">${esc(bySlug[b].name)}の買取価格</a>）</li>`).join("") +
+    `</ul><h2>機種別の買取価格も確認する</h2><p>気になる機種は<a href="/ranking/">買取・性能ランキング</a>と各機種ページで、業者別の買取最高値と販売価格を確認できます。</p>`;
   page("compare/index.html", "/compare/", "2台スペック比較",
-    "Xperiaの2機種をスペックと買取価格・フリマ相場で比較。",
-    body, { active: "compare" });
+    "Xperiaの2機種を重さ・バッテリー・CPU性能などのスペックと買取価格・フリマ相場で比較。",
+    body + popular, { active: "compare" });
 }
 
 
