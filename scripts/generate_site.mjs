@@ -698,9 +698,8 @@ function navHtml(active) {
   return { main, bottom };
 }
 
-const ASSET_DAY = today.replaceAll("-", "");
 const assetVer = (s) =>
-  ASSET_DAY + "-" + createHash("sha256").update(s).digest("hex").slice(0, 8);
+  createHash("sha256").update(s).digest("hex").slice(0, 8);
 const APP_JS = `// モバイル用メニュー開閉（720px以下でのみボタンが表示される）
 (function(){
   var btn = document.getElementById('menu-btn');
@@ -834,6 +833,8 @@ function layout({ title, desc, path: p, body, active = "" }) {
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="${esc(SITE)}">
 <script type="application/ld+json">{"@context":"https://schema.org","@type":"WebSite","name":"${esc(SITE)}","url":"${ORIGIN}/"}</script>
+<link rel="preconnect" href="https://pagead2.googlesyndication.com" crossorigin>
+<link rel="preload" as="image" href="/assets/header.webp" fetchpriority="high">
 <link rel="stylesheet" href="/style.css?v=${CSS_V}">
 ${HAS_ICON ? `<link rel="icon" href="/favicon.ico?v=${ICON_V}" sizes="any">
 <link rel="icon" type="image/png" href="/favicon.png?v=${ICON_V}">
@@ -842,7 +843,7 @@ ${HAS_ICON ? `<link rel="icon" href="/favicon.ico?v=${ICON_V}" sizes="any">
 <meta name="theme-color" content="#20265c">
 ${ADSENSE_CODE ? ADSENSE_CODE + "\n" : ""}</head>
 <body>
-<header>${HAS_HEADER ? `<div class="hero"><a href="/"><img src="/assets/header.webp" alt="${SITE}"></a></div>` : ""}<div class="header-inner">
+<header>${HAS_HEADER ? `<div class="hero"><a href="/"><img src="/assets/header.webp" alt="${SITE}" fetchpriority="high" decoding="async"></a></div>` : ""}<div class="header-inner">
 <div class="site-title"><a href="/">Xperia<span class="accent">買取＆販売価格</span>観測所</a></div>
 <button class="menu-btn" id="menu-btn" type="button" aria-label="メニューを開く" aria-expanded="false" aria-controls="main-nav">☰</button>
 <nav class="main" id="main-nav">${nav.main}</nav>
@@ -1015,7 +1016,7 @@ function modelImgSrc(model) {
         ? `<div class="small">フリマ価格は直近の在庫あり記録（${esc(m.furima.date)}）</div>`
         : "";
       return `<div class="card model-card">
-${img ? `<img src="${esc(img)}" alt="${esc(m.name)} 画像" loading="lazy" width="64" height="64">` : ""}
+${img ? `<img src="${esc(img)}" alt="${esc(m.name)} 画像" loading="lazy" decoding="async" width="64" height="64">` : ""}
 <div class="model-main">
 <div class="model-name"><a href="/xperia/${m.slug}/">${esc(m.name)}</a></div>
 ${sell}${buy}${sellDate}
@@ -1243,7 +1244,7 @@ ${janRows(g.jans, m)}
     const body = `${crumbs([["/", "TOP"], ["/xperia/", "機種一覧"], [`/xperia/${m.slug}/`, m.name], [`/xperia/${m.slug}/${storageSlug(j.storage)}/`, j.storage || "標準"], [null, label]])}
 <h1>${esc(m.name)} ${esc(label)}</h1>
 <p>${c.part ? `<span class="chip">${esc(c.part)}</span>` : ""}${j.storage ? `<span class="chip">${esc(j.storage)}</span>` : ""}${color ? `<span class="chip">${esc(color)}</span>` : ""}<span class="chip">JAN ${esc(c.code)}</span>${RELEASE[c.code] ? `<span class="chip">発売日 ${esc(RELEASE[c.code].replaceAll("-", "/"))}</span>` : ""}</p>
-${(() => { const src = imgSrcFor(c) || modelImgSrc(m); return src ? `<p><img src="${esc(src)}" alt="${esc(m.name)} ${esc(label)} 画像" width="120" height="120" style="object-fit:contain" loading="lazy"></p>` : ""; })()}
+${(() => { const src = imgSrcFor(c) || modelImgSrc(m); return src ? `<p><img src="${esc(src)}" alt="${esc(m.name)} ${esc(label)} 画像" width="120" height="120" style="object-fit:contain" loading="lazy" decoding="async"></p>` : ""; })()}
 <p>${pfButton(c.code, `${m.name} ${label}`, j.furima?.min ?? null, janShopPrices(j, "new", latestDataDate).filter((r) => r.fresh)[0]?.price ?? null, `/xperia/${m.slug}/${c.code}/`)}</p>
 <h2>買取価格（新品・未開封・未使用）</h2>
 ${newRows ? `<table><tr><th>業者</th><th class="num">買取価格（上限）</th><th>取得日</th></tr>${newRows}</table>` : ""}
@@ -1737,7 +1738,12 @@ writePage("ads.txt",
 // 存在しないURLが500になる問題の修正（2026-12-11品質チェックで発見、全サイト共通）。
 // ルートに ErrorDocument が無いと Xserver 側で 500 になるため、生成した
 // 404.html を明示的に紐付ける。
-writePage(".htaccess", "ErrorDocument 404 /404.html\n");
+writePage(".htaccess", "ErrorDocument 404 /404.html\n" +
+  "<IfModule mod_headers.c>\n" +
+  "  <FilesMatch \"\\.webp$\">\n" +
+  "    Header set Cache-Control \"public, max-age=604800\"\n" +
+  "  </FilesMatch>\n" +
+  "</IfModule>\n");
 writePage("404.html", layout({
   title: "ページが見つかりません", desc: "お探しのページは見つかりませんでした。",
   path: "/404.html",
