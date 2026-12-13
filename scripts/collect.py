@@ -5,8 +5,9 @@
   - master: ソフマップ買取「ラクウル」(raku-uru.sofmap.com) の
     "Xperia" キーワード検索。JAN単位でマスター化する（Galaxy・
     モトローラと同方式）。Touch/Ear/ケース等の非スマホは除外。
-    既存の data/raw/rakuuru_xperia_products.json があれば再利用し、
-    無ければ再取得して同ファイルへ保存する（マスター原典として保持）。
+    毎回ラクウルから再取得し data/raw/rakuuru_xperia_products.json へ
+    保存する。取得失敗時のみ既存原典へフォールバックする
+    （原典再利用のままだと新機種が永久に欠落するため・2026-12-13 PDCA）。
   - furima: Yahoo!フリマ (paypayfleamarket.yahoo.co.jp) の出品中相場。
     埋め込み JSON 正規表現で抽出する（既存観測所と同一手法）。
     アクセサリ混入が激しいため除外フィルタ＋最長一致帰属＋
@@ -210,11 +211,14 @@ def save_price_change_only(conn, code, source, today, price):
 # Xperia スマホ本体のみ（ラクウルマスター実在機種）。Touch/Ear/
 # View/Stream 等の非スマホ・Z系以前は対象外。
 ROMAN = {"": "", "i": "", "ii": "ii", "iii": "iii", "iv": "iv",
-         "v": "v", "vi": "vi", "vii": "vii", "viii": "viii"}
+         "v": "v", "vi": "vi", "vii": "vii", "viii": "viii",
+         "ix": "ix", "x": "x", "xi": "xi", "xii": "xii"}
 MARK_ROMAN = {"2": "ii", "3": "iii", "4": "iv", "5": "v", "6": "vi",
-              "7": "vii", "8": "viii"}
+              "7": "vii", "8": "viii", "9": "ix", "10": "x",
+              "11": "xi", "12": "xii"}
 _UNICODE_ROMAN = {"Ⅰ": "I", "Ⅱ": "II", "Ⅲ": "III", "Ⅳ": "IV",
-                  "Ⅴ": "V", "Ⅵ": "VI", "Ⅶ": "VII", "Ⅷ": "VIII"}
+                  "Ⅴ": "V", "Ⅵ": "VI", "Ⅶ": "VII", "Ⅷ": "VIII",
+                  "Ⅸ": "IX", "Ⅹ": "X", "Ⅺ": "XI", "Ⅻ": "XII"}
 
 
 def _compact(name):
@@ -232,9 +236,10 @@ def _compact(name):
     s = re.sub(r"pro\s*-\s*i\b", "proi", s)
     s = re.sub(r"xperia(?=[0-9a-z])", "xperia ", s)
     # 数字とローマ数字の連結（1vii / 10iv / 5iii）を分ける
-    s = re.sub(r"\b(10|1|5)(viii|vii|vi|iv|v|iii|ii)(?![a-z])",
+    s = re.sub(r"\b(10|1|5)(xii|xi|ix|x|viii|vii|vi|iv|v|iii|ii)(?![a-z])",
                r"\1 \2", s)
-    s = re.sub(r"\bace(iii|ii)(?![a-z])", r"ace \1", s)
+    s = re.sub(r"\bace(xii|xi|ix|x|viii|vii|vi|iv|v|iii|ii)(?![a-z])",
+               r"ace \1", s)
     s = re.sub(r"\s+", " ", s)
     return " " + s + " "
 
@@ -250,47 +255,50 @@ def model_key(name):
     m = re.search(r"xperia xz ?2 ?(compact|premium)", s)
     if m:
         return "xperia xz2 " + m.group(1)
-    if re.search(r"xperia xz ?3(?![0-9])", s):
-        return "xperia xz3"
-    if re.search(r"xperia xz ?2(?![0-9a-z])", s):
-        return "xperia xz2"
+    m = re.search(r"xperia xz ?(\d+)(?![0-9a-z])", s)
+    if m:
+        return "xperia xz" + m.group(1)
     if re.search(r"xperia 1 pro(fessional)?(?![a-z])", s):
         return "xperia 1 pro"
     if re.search(r"xperia proi(?![a-z])", s):
         return "xperia pro-i"
     if re.search(r"xperia pro(?![a-z])", s):
         return "xperia pro"
-    m = re.search(r"xperia ace ?(iii|ii|i|[123])(?![0-9a-z])", s)
+    m = re.search(r"xperia ace ?(xii|xi|ix|x|viii|vii|vi|iv|v|iii|ii|i"
+                  r"|[1-9]|1[0-2])(?![0-9a-z])", s)
     if m:
-        r = {"1": "", "2": "ii", "3": "iii"}.get(
-            m.group(1), ROMAN.get(m.group(1), ""))
+        r = MARK_ROMAN.get(m.group(1),
+                           ROMAN.get(m.group(1), ""))
+        if m.group(1) == "1":
+            r = ""
         return ("xperia ace " + r).strip()
     if re.search(r"xperia ace(?![0-9a-z])", s):
         return "xperia ace"
     # 10系（III Lite を先に）
     if re.search(r"xperia 10 iii lite", s):
         return "xperia 10 iii lite"
-    m = re.search(r"xperia 10 (viii|vii|vi|iv|v|iii|ii|i)(?![a-z])", s)
+    m = re.search(r"xperia 10 (xii|xi|ix|x|viii|vii|vi|iv|v|iii|ii|i)"
+                  r"(?![a-z])", s)
     if m:
         return ("xperia 10 " + ROMAN[m.group(1)]).strip()
-    m = re.search(r"xperia 10m([2-8])(?![0-9])", s)
+    m = re.search(r"xperia 10m(1[0-2]|[2-9])(?![0-9])", s)
     if m:
         return "xperia 10 " + MARK_ROMAN[m.group(1)]
-    m = re.search(r"xperia 10 ([2-8])(?![0-9])", s)
+    m = re.search(r"xperia 10 (1[0-2]|[2-9])(?![0-9])", s)
     if m:
         return "xperia 10 " + MARK_ROMAN[m.group(1)]
     if re.search(r"xperia 10(?![0-9a-z])", s):
         return "xperia 10"
     # 1系 / 5系
     for base in ("1", "5"):
-        m = re.search(r"xperia %s (viii|vii|vi|iv|v|iii|ii|i)(?![a-z])"
-                      % base, s)
+        m = re.search(r"xperia %s (xii|xi|ix|x|viii|vii|vi|iv|v|iii|ii|i)"
+                      r"(?![a-z])" % base, s)
         if m:
             return ("xperia %s " % base + ROMAN[m.group(1)]).strip()
-        m = re.search(r"xperia %sm([2-8])(?![0-9])" % base, s)
+        m = re.search(r"xperia %sm(1[0-2]|[2-9])(?![0-9])" % base, s)
         if m:
             return "xperia %s %s" % (base, MARK_ROMAN[m.group(1)])
-        m = re.search(r"xperia %s ([2-8])(?![0-9])" % base, s)
+        m = re.search(r"xperia %s (1[0-2]|[2-9])(?![0-9])" % base, s)
         if m:
             return "xperia %s %s" % (base, MARK_ROMAN[m.group(1)])
         if re.search(r"xperia %s(?![0-9a-z])" % base, s):
@@ -308,7 +316,7 @@ TARGET_MODELS = {
     "xperia 1 pro", "xperia pro", "xperia pro-i",
     "xperia 5", "xperia 5 ii", "xperia 5 iii", "xperia 5 iv",
     "xperia 5 v",
-    "xperia 10 ii", "xperia 10 iii", "xperia 10 iii lite",
+    "xperia 10", "xperia 10 ii", "xperia 10 iii", "xperia 10 iii lite",
     "xperia 10 iv", "xperia 10 v", "xperia 10 vi", "xperia 10 vii",
     "xperia 10 viii",
     "xperia ace", "xperia ace ii", "xperia ace iii",
@@ -318,8 +326,18 @@ TARGET_MODELS = {
 }
 
 
+# TARGET_MODELS 未収載でも将来世代（1 IX / 10 IX / Ace IV / 5 VI /
+# XZ4 等）は収録する。固定リストだけで弾くと新機種が無言で欠落する
+# （ラブカ LL! 同型・2026-12-13 PDCA）。新規機種は collect_master が
+# runs note と stderr 警告に明示する。
+_FUTURE_MODEL_RE = re.compile(
+    r"^xperia (?:(?:1|5|10) (?:ix|x|xi|xii)|5 (?:vi|vii|viii)"
+    r"|ace (?:iv|v|vi|vii|viii|ix|x|xi|xii)|xz[4-9])$")
+
+
 def is_target_model(key):
-    return key in TARGET_MODELS
+    return key in TARGET_MODELS or bool(
+        key and _FUTURE_MODEL_RE.match(key))
 
 
 DISPLAY = {
@@ -334,7 +352,7 @@ def display_name(key):
         return DISPLAY[key]
     parts = []
     for w in key.split():
-        if re.fullmatch(r"(i{1,3}|iv|v|vi{1,3})", w):
+        if re.fullmatch(r"(i{1,3}|iv|v|vi{1,3}|ix|x|xi|xii)", w):
             parts.append(w.upper())
         elif w in ("ace", "lite", "compact", "premium"):
             parts.append(w.title())
@@ -572,8 +590,11 @@ RAKUURU_PART = ("https://raku-uru.sofmap.com/search/contents/"
                 "&order_by=ORDERLY_DISPLAY_DESC&image=only")
 
 
-def parse_rakuuru_page(h):
-    """商品ブロック [{jan, rsku, name, maker, release, image}] を返す。"""
+def parse_rakuuru_page(h, stats=None):
+    """商品ブロック [{jan, rsku, name, maker, release, image}] を返す。
+
+    パース失敗は無言で捨てず stats["dropped"] に JAN を集計する。
+    """
     out = []
     for m in re.finditer(
             r'product_detail\.aspx\?rsku=(\d+)&(?:amp;)?jan=(\d+)', h):
@@ -594,7 +615,11 @@ def parse_rakuuru_page(h):
     seen = {}
     for p in out:
         if p["name"]:
+            if len(p["jan"]) != 13 and stats is not None:
+                stats.setdefault("bad_jan", []).append(p["jan"])
             seen[p["jan"]] = p
+        elif stats is not None:
+            stats.setdefault("dropped", []).append(p["jan"])
     return list(seen.values())
 
 
@@ -616,15 +641,14 @@ def classify_product(p):
 
 
 def fetch_master_products():
-    """原典JSONがあれば再利用、無ければラクウルから再取得する。"""
-    if os.path.exists(MASTER_RAW):
-        with open(MASTER_RAW, encoding="utf-8") as f:
-            products = json.load(f)
-        print("master: reuse %s (%d products)"
-              % (MASTER_RAW, len(products)), flush=True)
-        return products, None
+    """ラクウルから毎回再取得する。失敗時のみ原典JSONへフォールバック。
+
+    戻り値 (products, aborted, stats)。原典再利用を本線にすると
+    新機種・新JANが永久に欠落するため（2026-12-13 PDCA）。
+    """
     guard = Guard("rakuuru")
-    products, aborted = [], None
+    products, aborted, stats = [], None, {}
+    truncated = False
     for pno in range(1, 16):
         url = RAKUURU_PART % (pno, urllib.parse.quote("Xperia"))
         try:
@@ -634,10 +658,13 @@ def fetch_master_products():
             break
         except Exception as e:
             print("rakuuru: page %d FAILED %s" % (pno, e), flush=True)
+            aborted = str(e)
             break
-        page_products = parse_rakuuru_page(h)
+        page_products = parse_rakuuru_page(h, stats)
         print("rakuuru: page %d -> %d products"
               % (pno, len(page_products)), flush=True)
+        if pno == 15 and len(page_products) >= 100:
+            truncated = True
         if not page_products:
             break
         products.extend(page_products)
@@ -646,16 +673,29 @@ def fetch_master_products():
             break
     uniq = {p["jan"]: p for p in products}
     products = list(uniq.values())
+    if truncated:
+        stats["truncated"] = True
+        print("WARN master: pagination truncated at page 15",
+              file=sys.stderr, flush=True)
     if products and not aborted:
         os.makedirs(RAW_DIR, exist_ok=True)
         with open(MASTER_RAW, "w", encoding="utf-8") as f:
             json.dump(products, f, ensure_ascii=False, indent=1)
-    return products, aborted
+        return products, None, stats
+    if os.path.exists(MASTER_RAW):
+        with open(MASTER_RAW, encoding="utf-8") as f:
+            cached = json.load(f)
+        print("WARN master: fetch failed (%s), fallback to %s (%d)"
+              % (aborted, MASTER_RAW, len(cached)),
+              file=sys.stderr, flush=True)
+        stats["fallback_raw"] = len(cached)
+        return cached, aborted, stats
+    return products, aborted, stats
 
 
 def collect_master(conn, today):
-    products, aborted = fetch_master_products()
-    phones, excluded = [], {}
+    products, aborted, stats = fetch_master_products()
+    phones, excluded, excluded_detail = [], {}, []
     for p in products:
         key, reason = classify_product(p)
         if key:
@@ -663,6 +703,13 @@ def collect_master(conn, today):
             phones.append(p)
         else:
             excluded[reason] = excluded.get(reason, 0) + 1
+            excluded_detail.append("%s:%s:%s"
+                                   % (reason, p["jan"], p["name"][:60]))
+    new_models = sorted({p["model_key"] for p in phones}
+                        - TARGET_MODELS)
+    if new_models:
+        print("WARN master: new models not in TARGET_MODELS: %s"
+              % ",".join(new_models), file=sys.stderr, flush=True)
     if aborted and not phones:
         record_run(conn, today, "master_rakuuru", len(products), 0,
                    "ABORTED %s / kept previous master" % aborted)
@@ -714,10 +761,19 @@ def collect_master(conn, today):
     excl_note = "; ".join("%s=%d" % (k, v)
                           for k, v in sorted(excluded.items()))
     models = len({p["model_key"] for p in phones})
-    note = ("phones=%d models=%d excluded=%d [%s] storage_src=%s "
+    note = ("phones=%d models=%d excluded=%d [%s] excluded_detail=[%s] "
+            "new_models=[%s] parse_dropped=%d [%s] bad_jan=%d [%s] "
+            "truncated=%s fallback_raw=%s storage_src=%s "
             "no_storage=%d [%s]"
             % (len(phones), models, sum(excluded.values()), excl_note,
-               storage_src, len(no_storage),
+               ";".join(excluded_detail[:20]), ",".join(new_models),
+               len(stats.get("dropped", [])),
+               ",".join(stats.get("dropped", [])[:20]),
+               len(stats.get("bad_jan", [])),
+               ",".join(stats.get("bad_jan", [])[:20]),
+               bool(stats.get("truncated")),
+               stats.get("fallback_raw", ""), storage_src,
+               len(no_storage),
                ";".join(sorted(set(no_storage))[:20])))
     if aborted:
         note = "ABORTED %s / " % aborted + note

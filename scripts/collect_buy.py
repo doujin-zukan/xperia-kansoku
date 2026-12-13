@@ -46,11 +46,28 @@ import urllib.parse
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from collect import (AbortSource, Guard, INTERVAL, carrier_of,  # noqa: E402
                      extract_type_code, is_target_model, model_key,
-                     parse_storage_gb, record_run,
+                     parse_storage_gb, record_run as _record_run,
                      save_price_change_only, storage_gb_for)
 import db_io  # noqa: E402
 
 TODAY = time.strftime("%Y-%m-%d")
+
+# ---------- 未照合の監査記録（2026-12-13 型番パース失敗PDCA） ----------
+# JAN/機種名がマスターに当たらなかった商品を無言で捨てず、出典ごとの
+# runs note に件数と実例（JAN・商品名）を残す。
+_AUDIT_MATCHER = [None]
+
+
+def _set_audit_matcher(mt):
+    _AUDIT_MATCHER[0] = mt
+
+
+def record_run(conn, today, source, fetched, stored, note=""):
+    mt = _AUDIT_MATCHER[0]
+    if mt is not None:
+        note = note + mt.unmatched_note()
+    return _record_run(conn, today, source, fetched, stored, note)
+
 OVERSEAS_RE = re.compile(
     r"グローバル版|海外版|韓国版|香港版|台湾版|米国版|dual[-\s]?sim"
     r"|mineo", re.I)
@@ -82,6 +99,7 @@ class Matcher:
     """
 
     def __init__(self, conn):
+        self.reset_audit()
         self.by_jan = {}
         self.key_by_code = {}
         self.cards = []
@@ -94,8 +112,30 @@ class Matcher:
                 "part": part or "", "variant": variant or "",
                 "key": model_key(name)})
 
-    def jan(self, jan):
-        return self.by_jan.get(norm_jan(jan))
+    def reset_audit(self):
+        self._unmatched_jans = set()
+        self._unmatched_names = set()
+        self._ambiguous_names = set()
+
+    def unmatched_note(self):
+        note = (" unmatched_jan=%d [%s] unmatched_name=%d [%s] "
+                "ambiguous_name=%d [%s]"
+                % (len(self._unmatched_jans),
+                   ",".join(sorted(self._unmatched_jans)[:20]),
+                   len(self._unmatched_names),
+                   ";".join(sorted(self._unmatched_names)[:10]),
+                   len(self._ambiguous_names),
+                   ";".join(sorted(self._ambiguous_names)[:10])))
+        if self._unmatched_jans or self._unmatched_names:
+            print("WARN unmatched:%s" % note, file=sys.stderr, flush=True)
+        self.reset_audit()
+        return note
+
+    def jan(self, jan, audit=True):
+        code = self.by_jan.get(norm_jan(jan))
+        if not code and audit:
+            self._unmatched_jans.add(str(jan))
+        return code
 
     def _storage_filter(self, cands, storage_gb):
         """(codes, ambiguous)。容量で候補を絞る。"""
@@ -125,7 +165,15 @@ class Matcher:
             return [], False
         return self._storage_filter(cands, storage_gb)
 
-    def by_name(self, shop_name, carrier=None, storage_gb=None):
+    def by_name(self, shop_name, *args, **kwargs):
+        codes, amb = self._by_name(shop_name, *args, **kwargs)
+        if amb:
+            self._ambiguous_names.add(str(shop_name)[:80])
+        elif not codes:
+            self._unmatched_names.add(str(shop_name)[:80])
+        return codes, amb
+
+    def _by_name(self, shop_name, carrier=None, storage_gb=None):
         key = model_key(shop_name)
         if not key or not is_target_model(key):
             return [], False
@@ -446,7 +494,7 @@ def collect_mobileone(conn, mt):
                 continue
             fetched += 1
             codes = []
-            if re.fullmatch(r"\d{12,13}", jan_kw) and mt.jan(jan_kw):
+            if re.fullmatch(r"\d{12,13}", jan_kw) and mt.jan(jan_kw, audit=False):
                 codes = [mt.jan(jan_kw)]
             else:
                 # JAN欄に型番が入っている商品が多い
@@ -637,10 +685,12 @@ def main():
     targets = sys.argv[1:] or DEFAULT_TARGETS
     conn = sqlite3.connect(db_io.DB_PATH)
     mt = Matcher(conn)
+    _set_audit_matcher(mt)
     print("matcher: %d cards" % len(mt.cards), flush=True)
     for name, fn in COLLECTORS:
         if name not in targets:
             continue
+        mt.reset_audit()
         try:
             fetched, stored = fn(conn, mt)
             print("%s: fetched=%d stored=%d" % (name, fetched, stored),

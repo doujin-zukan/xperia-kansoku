@@ -94,11 +94,17 @@ def ensure_schema(conn):
 def groups_of(conn):
     cards = conn.execute("SELECT code, name, variant FROM cards").fetchall()
     groups = {}
+    unknown = []
     for code, name, variant in cards:
         key = C.model_key(name)
         if not key:
+            unknown.append("%s:%s" % (code, name[:60]))
             continue
         groups.setdefault((key, variant or ""), []).append(code)
+    if unknown:
+        print("WARN sale: model_key unknown cards=%d [%s]"
+              % (len(unknown), ";".join(unknown[:10])),
+              file=sys.stderr, flush=True)
     return groups
 
 
@@ -133,23 +139,33 @@ def storage_gb(label):
 
 
 def assign(items, groups):
-    """items: [(title, price)] -> {(key,storage): [price]}"""
+    """items: [(title, price)] -> ({(key,storage): [price]}, excl)
+
+    除外理由を集計して返す（無言で捨てない・2026-12-13 PDCA）。
+    """
     match_order = sorted(
         groups.keys(),
         key=lambda g: len(g[0].replace(" ", "")) + len(g[1]), reverse=True)
     out = {g: [] for g in groups}
+    excl = {"small_price": 0, "accessory": 0, "junk": 0,
+            "no_model": 0, "no_group": 0}
     for title, price in items:
         if price is None or price < 3000:
+            excl["small_price"] += 1
             continue
         low = title.lower()
         if any(w in title or w in low for w in ACCESSORY_WORDS):
+            excl["accessory"] += 1
             continue
         if any(w in title for w in ("ジャンク", "故障", "画面割れ", "部品取り",
                                      "空き箱", "モックアップ", "模型")):
+            excl["junk"] += 1
             continue
         tkey, tgb = title_key_storage(title)
         if not tkey:
+            excl["no_model"] += 1
             continue
+        assigned = False
         for g in match_order:
             if g[0] != tkey:
                 continue
@@ -157,8 +173,11 @@ def assign(items, groups):
                 if tgb is None or storage_gb(g[1]) != tgb:
                     continue
             out[g].append(price)
+            assigned = True
             break
-    return out
+        if not assigned:
+            excl["no_group"] += 1
+    return out, excl
 
 
 def store(conn, today, source, group_prices, groups, url_of):
@@ -242,13 +261,13 @@ def collect_rakuma(conn, today, groups):
         guard, groups,
         lambda q: "https://fril.jp/s?query=" + urllib.parse.quote(q),
         parse_rakuma_items)
-    gp = assign(items, groups)
+    gp, excl = assign(items, groups)
     stored, nonempty = store(
         conn, today, "rakuma", gp, groups,
         lambda g: "https://fril.jp/s?query="
         + urllib.parse.quote(query_of(g[0], g[1])))
-    note = "groups=%d nonempty=%d failed=%d" % (len(groups), nonempty,
-                                                len(failed))
+    note = ("groups=%d nonempty=%d failed=%d excl=%s"
+            % (len(groups), nonempty, len(failed), excl))
     if aborted:
         note = "ABORTED %s / " % aborted + note
     C.record_run(conn, today, "sale_rakuma", len(items), stored, note)
@@ -291,13 +310,13 @@ def collect_yahooauc(conn, today, groups):
         lambda q: "https://auctions.yahoo.co.jp/search/search?p="
         + urllib.parse.quote_plus(q),
         parse_yahooauc_items)
-    gp = assign(items, groups)
+    gp, excl = assign(items, groups)
     stored, nonempty = store(
         conn, today, "yahooauc", gp, groups,
         lambda g: "https://auctions.yahoo.co.jp/search/search?p="
         + urllib.parse.quote_plus(query_of(g[0], g[1])))
-    note = "groups=%d nonempty=%d failed=%d" % (len(groups), nonempty,
-                                                len(failed))
+    note = ("groups=%d nonempty=%d failed=%d excl=%s"
+            % (len(groups), nonempty, len(failed), excl))
     if aborted:
         note = "ABORTED %s / " % aborted + note
     C.record_run(conn, today, "sale_yahooauc", len(items), stored, note)
@@ -379,12 +398,12 @@ def collect_nicosuma(conn, today, groups):
                 if title and price:
                     all_items.append((title, int(price)))
         time.sleep(INTERVAL)
-    gp = assign(all_items, groups)
+    gp, excl = assign(all_items, groups)
     stored, nonempty = store(
         conn, today, "nicosuma", gp, groups,
         lambda g: key_url.get(g[0], "https://www.nicosuma.com/"))
-    note = ("keys=%d matched=%d nonempty=%d failed=%d"
-            % (len(keys), len(key_url), nonempty, len(failed)))
+    note = ("keys=%d matched=%d nonempty=%d failed=%d excl=%s"
+            % (len(keys), len(key_url), nonempty, len(failed), excl))
     if aborted:
         note = "ABORTED %s / " % aborted + note
     C.record_run(conn, today, "sale_nicosuma", len(all_items), stored, note)
